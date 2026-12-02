@@ -333,11 +333,14 @@ class App:
             if c["badge"] == "mono" or (d[2] in ("BUS", "TRAM") and not c["bus_color"]): rgb = None
             elif rgb == dp_cfg.TONE_BOX and c["badge"] not in ("fill", "invert"): rgb = None
             clock = c["time_fmt"] == "clock" or (c.get("clock_after", 0) and mins >= c["clock_after"])
-            plus = c["delay"] == "plus" and d[4] > 0 and not d[5] and clock
+            dl = c["delay"] == "plus" and d[4] >= max(1, c.get("delay_from", 1)) and not d[5]
+            plus = dl and clock
             # "+3" goes with clock times only: the timetable time and its delay, "14:05 +3".
-            # A countdown already counts to the real departure, so "6 min +3" would read as nine minutes.
+            # A countdown already counts to the real departure, so "6 min +3" would read as nine minutes:
+            # there the minutes turn red instead.
             rows.append({"line": d[1], "dest": d[3], "time": self.time_str(mins, d[5], when - d[4] * 60 if plus else when), "mins": mins,
                          "dly": ("+" + str(d[4])) if plus else "",
+                         "red": 1 if (dl and not clock and c.get("delay_color") != "tone") else 0,
                          "canc": d[5], "dim": bool(d[5]) or (late and c["walk"] == "dim"),
                          "blink": c["blink"] != "off" and mins == 0 and not d[5],
                          "rgb": rgb, "pill": pill, "live": d[8], "ink": self.ink_for(d[1], d[2]), "tag": self.tag(st) if (merged and c["tag"]) else ""})
@@ -346,7 +349,7 @@ class App:
     def _sig(self, rows, msg):
         if msg: return msg
         t = str((self.net.now() or 0) // 60) if (self.cfg["srow_time"] and self.cfg["srow"] != "off") else ""
-        return t + "|".join([r["line"] + r["dest"] + r["time"] + r["dly"] + ("d" if r["dim"] else "") + ("b" if r["blink"] else "") + ("l" if r["live"] else "") for r in rows])
+        return t + "|".join([r["line"] + r["dest"] + r["time"] + r["dly"] + ("d" if r["dim"] else "") + ("b" if r["blink"] else "") + ("l" if r["live"] else "") + ("r" if r.get("red") else "") for r in rows])
 
     def _page(self, pg, count=1):
         act = self.active()

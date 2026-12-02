@@ -43,7 +43,8 @@ DEFAULTS = {
     "min_text": "",
     "nodeps_text": "",
     "delay": "incl",         # incl | plus
-    "delay_color": "red",    # red | tone: the "+3" of the plus style
+    "delay_color": "red",    # red | tone: the "+3" of the plus style, and the countdown of a delayed departure
+    "delay_from": 1,         # delays shorter than N minutes are not shown (no "+3", no red countdown)
     "live": "off",           # off | wave | dot | bar: a mark behind real-time departures; tick: their ' pulses; approx: "~" in front of timetable ones
     "live_anim": 1,          # the mark moves
     "blink": "time",         # off | time | dest | line | row: what blinks while a departure is leaving
@@ -135,7 +136,7 @@ CHOICES = {
     "blink": ("off", "time", "dest", "line", "row"), "live": ("off", "wave", "dot", "bar", "tick", "approx"), "delay_color": ("red", "tone"), "badge_ink": ("auto", "black", "white"),
 }
 LIMITS = {"intro": (0, 10), "dwell": (1, 60), "logo_every": (1, 240), "logo_secs": (1, 60), "pages": (1, 5), "skip": (0, 60), "brightness": (1, 3), "poll": (20, 600),
-          "port": (1, 65535), "max_rows": (0, 16), "line_len": (0, 6), "clock_after": (0, 240), "line_col": (0, 6), "gap": (0, 12), "tx_power": (0, 20), "margin_l": (0, 12), "margin_r": (0, 12)}
+          "port": (1, 65535), "max_rows": (0, 16), "line_len": (0, 6), "clock_after": (0, 240), "delay_from": (1, 30), "line_col": (0, 6), "gap": (0, 12), "tx_power": (0, 20), "margin_l": (0, 12), "margin_r": (0, 12)}
 STRLEN = {"preset": 24, "bvg_url": 80, "efa_url": 80, "ticker_text": 160, "ink_black": 120, "ink_white": 120, "abbr": 240, "strip": 120, "sched_days": 100, "tone_hex": 7, "walk_text": 24, "days_text": 70, "ticker_sep": 12, "nodeps_text": 60, "srow_text": 24,
           "icon1": 12, "icon2": 12, "icon3": 12, "icon1_c": 9, "icon2_c": 9, "icon3_c": 9,
           "c_time": 9, "c_dest": 9, "c_line": 9, "c_tag": 9, "c_clock": 9, "c_date": 9, "c_ticker": 9, "c_srow": 9, "c_srow_t": 9, "c_title": 9, "c_walk": 9, "c_pager": 9, "c_cancel": 9, "cancel_text": 12}

@@ -481,7 +481,8 @@ class Screen:
                     self.icon(bmp, ic, W - iw, y + ((cap - 2) // 2 if lv == "dot" else cap - len(ic)), C_DIM if dimmed else 0)
                 right -= iw + 2
             if ts:
-                c = C_CANC if r["canc"] else (et + 2 if bk and bm in ("time", "row") else et + dv)
+                c = C_CANC if r["canc"] else (et + 2 if bk and bm in ("time", "row") else
+                                              (C_REDDIM if dimmed else C_RED) if r.get("red") else et + dv)      # red: a delayed countdown
                 text(bmp, f, ts, right - tw(f, ts), y, c, fh=fh)
                 if lv == "tick" and ts[-1] == "'" and r["live"] and c == et:      # the minute mark of a real-time departure pulses
                     text(bmp, f, "'", right - tw(f, "'"), y, C_L1, fh=fh)
