@@ -30,7 +30,7 @@ class App:
         self.cache = {}        # station key -> {"deps", "t", "msg", "retry"}
         self.msgs = []         # [id, text, expires_ms or 0 for "until cleared", wakes the display]
         self.dev = []          # operator service messages
-        self.via = "tskylt"    # where the last departures came from: tskylt | bvg | own
+        self.via = "tskylt"    # where the last departures came from: tskylt | bvg | efa | own
         self.dev_t = None
         self.power = True      # what the user or Home Assistant asked for
         self.shown = True      # the departures are on screen (power, schedule and sleep combined)
@@ -127,6 +127,7 @@ class App:
 
     def _get(self, st, operator, sid):
         c = self.cfg
+        if operator == dp_data.EFA_OP: return self._efa(st, sid)      # asked at EFA-BW directly, whatever the source setting
         src = c["source"]
         bvg = src in ("bvg", "auto") and dp_data.bvg_ok(st["country"], operator, sid)
         if bvg and src == "bvg": return self._bvg(st, sid)
@@ -152,6 +153,17 @@ class App:
         if body is None: return None, "nodata"
         self._gc()
         return dp_data.parse_bvg(body, st, self.cfg, self.net)
+
+    def _efa(self, st, sid):
+        self.via = "efa"
+        tls, h, p, pre = dp_data.split_url(self.cfg["efa_url"] or dp_cfg.EFA_URL)
+        pages = (st.get("pages", 0) or self.cfg["pages"]) if self.cfg["mode"] != "merged" else self.cfg["pages"]
+        n = max(6, min(12, self.rows_max() * pages * 2))      # about 3 KB a departure
+        self._gc()
+        body = self.net.get(h, p, dp_data.efa_path(pre, sid, st, n), limit=40000, tls=tls)
+        if body is None: return None, "nodata"
+        self._gc()
+        return dp_data.parse_efa(body, st, self.cfg, self.net)
 
     def _upcoming(self, deps, st):
         """How many of these departures the display would show: not gone, not cancelled, and reachable while unreachable ones are hidden."""
@@ -255,6 +267,7 @@ class App:
         if self.dev_t is not None and now - self.dev_t < 600000: return
         self.dev_t = now
         st = act[0]
+        if st["operator"] == dp_data.EFA_OP: self.dev = []; return      # T-Skylt does not know these stations
         h, p = self.server()
         body = self.net.get(h, p, "/get_deviations?country=" + st["country"] + "&operator=" + st["operator"] + "&station=" + st["id"], limit=6000)
         out = []
