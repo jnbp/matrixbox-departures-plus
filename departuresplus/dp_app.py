@@ -272,6 +272,8 @@ class App:
     def time_str(self, mins, canc, when):
         if canc: return self.cfg["cancel_text"] or (self.S("cancel_s") if self.narrow() else self.S("cancel"))
         fmt = self.cfg["time_fmt"]
+        ca = self.cfg.get("clock_after", 0)
+        if ca and mins >= ca: fmt = "clock"      # far-off departures as a clock time, near ones as a countdown
         if fmt == "clock":
             h, m, wd, d, mo = dp_data.split_secs(when)
             return _pad2(h) + ":" + _pad2(m)
@@ -317,8 +319,11 @@ class App:
             rgb, pill = dp_cfg.line_color(st["country"], self.cache[self.key(st)]["op"], d[1], d[2], d[6])
             if c["badge"] == "mono" or (d[2] in ("BUS", "TRAM") and not c["bus_color"]): rgb = None
             elif rgb == dp_cfg.TONE_BOX and c["badge"] not in ("fill", "invert"): rgb = None
-            rows.append({"line": d[1], "dest": d[3], "time": self.time_str(mins, d[5], when), "mins": mins,
-                         "dly": ("+" + str(d[4])) if (c["delay"] == "plus" and d[4] > 0 and not d[5]) else "",
+            plus = c["delay"] == "plus" and d[4] > 0 and not d[5]
+            # With "+3" the clock time is the timetable one, "14:05 +3", not the expected "14:08 +3".
+            # The countdown stays real: it says when the train actually leaves.
+            rows.append({"line": d[1], "dest": d[3], "time": self.time_str(mins, d[5], when - d[4] * 60 if plus else when), "mins": mins,
+                         "dly": ("+" + str(d[4])) if plus else "",
                          "canc": d[5], "dim": bool(d[5]) or (late and c["walk"] == "dim"),
                          "blink": c["blink"] != "off" and mins == 0 and not d[5],
                          "rgb": rgb, "pill": pill, "live": d[8], "ink": self.ink_for(d[1], d[2]), "tag": self.tag(st) if (merged and c["tag"]) else ""})

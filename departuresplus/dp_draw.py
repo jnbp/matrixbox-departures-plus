@@ -485,7 +485,7 @@ class Screen:
                 text(bmp, f, ts, right - tw(f, ts), y, c, fh=fh)
                 if lv == "tick" and ts[-1] == "'" and r["live"] and c == et:      # the minute mark of a real-time departure pulses
                     text(bmp, f, "'", right - tw(f, "'"), y, C_L1, fh=fh)
-                if lv == "approx" and not r["live"] and not r["canc"]:      # a "~" in front of timetable times
+                if lv == "approx" and r["live"] == 0 and not r["canc"]:      # a "~" in front of timetable times (None: the operator does not say)
                     self.icon(bmp, APPROX, right - tw(f, ts) - 6, y + (cap - 3) // 2, C_DIM)
             if lv == "approx" and tW: right -= 6
             if tW: right -= tW + gap

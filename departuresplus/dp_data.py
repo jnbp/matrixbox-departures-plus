@@ -216,8 +216,10 @@ def parse(body, st, cfg):
         return None, ("msg:" + msg[:40]) if msg else "nodata"
     f = _filters(st, cfg)
     out = []
+    marked = False      # the answer tells real-time from timetable times at all
     for d in deps:
         try:
+            if d.get("deviations") == "#" or "delay" in d: marked = True
             ln = d.get("line") or {}
             line = str(ln.get("id", "") or ln.get("designation", ""))
             if line == "0": line = ""
@@ -232,6 +234,10 @@ def parse(body, st, cfg):
                         0 if d.get("deviations") == "#" else 1])     # the server marks timetable-only times with "#"
         except Exception:
             pass
+    if not marked:
+        # Some operators (DB trains) send neither "#" nor a delay: there is no telling live
+        # from timetable times, so no departure gets a real-time mark or a "~".
+        for x in out: x[8] = None
     out.sort(key=lambda x: x[0])
     return out[:60], None
 
