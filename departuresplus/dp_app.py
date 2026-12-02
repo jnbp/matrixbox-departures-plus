@@ -332,9 +332,10 @@ class App:
             rgb, pill = dp_cfg.line_color(st["country"], self.cache[self.key(st)]["op"], d[1], d[2], d[6])
             if c["badge"] == "mono" or (d[2] in ("BUS", "TRAM") and not c["bus_color"]): rgb = None
             elif rgb == dp_cfg.TONE_BOX and c["badge"] not in ("fill", "invert"): rgb = None
-            plus = c["delay"] == "plus" and d[4] > 0 and not d[5]
-            # With "+3" the clock time is the timetable one, "14:05 +3", not the expected "14:08 +3".
-            # The countdown stays real: it says when the train actually leaves.
+            clock = c["time_fmt"] == "clock" or (c.get("clock_after", 0) and mins >= c["clock_after"])
+            plus = c["delay"] == "plus" and d[4] > 0 and not d[5] and clock
+            # "+3" goes with clock times only: the timetable time and its delay, "14:05 +3".
+            # A countdown already counts to the real departure, so "6 min +3" would read as nine minutes.
             rows.append({"line": d[1], "dest": d[3], "time": self.time_str(mins, d[5], when - d[4] * 60 if plus else when), "mins": mins,
                          "dly": ("+" + str(d[4])) if plus else "",
                          "canc": d[5], "dim": bool(d[5]) or (late and c["walk"] == "dim"),
