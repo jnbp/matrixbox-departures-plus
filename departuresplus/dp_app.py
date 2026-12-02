@@ -191,7 +191,15 @@ class App:
         # The fallback steps in when the main source has nothing coming up: an error,
         # a station that never finishes loading, or a list that has gone stale.
         n = self._upcoming(deps, st)
-        if st.get("fb_id") and n < (1 if self.cfg["calm"] else 2) and (msg != "loading" or e["loads"] >= 3):
+        need = 1 if self.cfg["calm"] else 2
+        # A single failed request (a broken HTTPS connection, an answer cut off) is no reason to switch to
+        # the fallback while the main source's list from a moment ago is still good: keep it, ask again soon.
+        failed = msg != "loading" and (deps is None or (n < need and self.net.last.get("error")))
+        if failed and e["deps"] is not None and e["src"] == "main" and now - e.get("ok", 0) < 180000 and self._upcoming(e["deps"], st) >= need:
+            e["err"] = e.get("err", 0) + 1
+            e["retry"] = now + 10000
+            return
+        if st.get("fb_id") and n < need and (msg != "loading" or e["loads"] >= 3):
             self._gc()
             d2, m2 = self._get(st, st.get("fb_operator") or st["operator"], st["fb_id"])
             if self._upcoming(d2, st) > n:      # the fallback has more to show; the main source is asked first again next time
