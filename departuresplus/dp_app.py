@@ -30,7 +30,7 @@ class App:
         self.cache = {}        # station key -> {"deps", "t", "msg", "retry"}
         self.msgs = []         # [id, text, expires_ms or 0 for "until cleared", wakes the display]
         self.dev = []          # operator service messages
-        self.via = "tskylt"    # where the last departures came from: tskylt | bvg | own
+        self.via = "tskylt"    # where the last departures came from: tskylt | bvg | efa | own
         self.dev_t = None
         self.power = True      # what the user or Home Assistant asked for
         self.shown = True      # the departures are on screen (power, schedule and sleep combined)
@@ -127,6 +127,7 @@ class App:
 
     def _get(self, st, operator, sid):
         c = self.cfg
+        if operator == dp_data.EFA_OP: return self._efa(st, sid)      # asked at EFA-BW directly, whatever the source setting
         src = c["source"]
         bvg = src in ("bvg", "auto") and dp_data.bvg_ok(st["country"], operator, sid)
         if bvg and src == "bvg": return self._bvg(st, sid)
@@ -152,6 +153,17 @@ class App:
         if body is None: return None, "nodata"
         self._gc()
         return dp_data.parse_bvg(body, st, self.cfg, self.net)
+
+    def _efa(self, st, sid):
+        self.via = "efa"
+        tls, h, p, pre = dp_data.split_url(self.cfg["efa_url"] or dp_cfg.EFA_URL)
+        pages = (st.get("pages", 0) or self.cfg["pages"]) if self.cfg["mode"] != "merged" else self.cfg["pages"]
+        n = max(6, min(12, self.rows_max() * pages * 2))      # about 3 KB a departure
+        self._gc()
+        body = self.net.get(h, p, dp_data.efa_path(pre, sid, st, n), limit=40000, tls=tls)
+        if body is None: return None, "nodata"
+        self._gc()
+        return dp_data.parse_efa(body, st, self.cfg, self.net)
 
     def _upcoming(self, deps, st):
         """How many of these departures the display would show: not gone, not cancelled, and reachable while unreachable ones are hidden."""
@@ -179,7 +191,15 @@ class App:
         # The fallback steps in when the main source has nothing coming up: an error,
         # a station that never finishes loading, or a list that has gone stale.
         n = self._upcoming(deps, st)
-        if st.get("fb_id") and n < (1 if self.cfg["calm"] else 2) and (msg != "loading" or e["loads"] >= 3):
+        need = 1 if self.cfg["calm"] else 2
+        # A single failed request (a broken HTTPS connection, an answer cut off) is no reason to switch to
+        # the fallback while the main source's list from a moment ago is still good: keep it, ask again soon.
+        failed = msg != "loading" and (deps is None or (n < need and self.net.last.get("error")))
+        if failed and e["deps"] is not None and e["src"] == "main" and now - e.get("ok", 0) < 180000 and self._upcoming(e["deps"], st) >= need:
+            e["err"] = e.get("err", 0) + 1
+            e["retry"] = now + 10000
+            return
+        if st.get("fb_id") and n < need and (msg != "loading" or e["loads"] >= 3):
             self._gc()
             d2, m2 = self._get(st, st.get("fb_operator") or st["operator"], st["fb_id"])
             if self._upcoming(d2, st) > n:      # the fallback has more to show; the main source is asked first again next time
@@ -255,6 +275,7 @@ class App:
         if self.dev_t is not None and now - self.dev_t < 600000: return
         self.dev_t = now
         st = act[0]
+        if st["operator"] == dp_data.EFA_OP: self.dev = []; return      # T-Skylt does not know these stations
         h, p = self.server()
         body = self.net.get(h, p, "/get_deviations?country=" + st["country"] + "&operator=" + st["operator"] + "&station=" + st["id"], limit=6000)
         out = []
@@ -272,6 +293,8 @@ class App:
     def time_str(self, mins, canc, when):
         if canc: return self.cfg["cancel_text"] or (self.S("cancel_s") if self.narrow() else self.S("cancel"))
         fmt = self.cfg["time_fmt"]
+        ca = self.cfg.get("clock_after", 0)
+        if ca and mins >= ca: fmt = "clock"      # far-off departures as a clock time, near ones as a countdown
         if fmt == "clock":
             h, m, wd, d, mo = dp_data.split_secs(when)
             return _pad2(h) + ":" + _pad2(m)
@@ -317,8 +340,15 @@ class App:
             rgb, pill = dp_cfg.line_color(st["country"], self.cache[self.key(st)]["op"], d[1], d[2], d[6])
             if c["badge"] == "mono" or (d[2] in ("BUS", "TRAM") and not c["bus_color"]): rgb = None
             elif rgb == dp_cfg.TONE_BOX and c["badge"] not in ("fill", "invert"): rgb = None
-            rows.append({"line": d[1], "dest": d[3], "time": self.time_str(mins, d[5], when), "mins": mins,
-                         "dly": ("+" + str(d[4])) if (c["delay"] == "plus" and d[4] > 0 and not d[5]) else "",
+            clock = c["time_fmt"] == "clock" or (c.get("clock_after", 0) and mins >= c["clock_after"])
+            dl = c["delay"] == "plus" and d[4] >= max(1, c.get("delay_from", 1)) and not d[5]
+            plus = dl and clock
+            # "+3" goes with clock times only: the timetable time and its delay, "14:05 +3".
+            # A countdown already counts to the real departure, so "6 min +3" would read as nine minutes:
+            # there the minutes turn red instead.
+            rows.append({"line": d[1], "dest": d[3], "time": self.time_str(mins, d[5], when - d[4] * 60 if plus else when), "mins": mins,
+                         "dly": ("+" + str(d[4])) if plus else "",
+                         "red": 1 if (dl and not clock and c.get("delay_color") != "tone") else 0,
                          "canc": d[5], "dim": bool(d[5]) or (late and c["walk"] == "dim"),
                          "blink": c["blink"] != "off" and mins == 0 and not d[5],
                          "rgb": rgb, "pill": pill, "live": d[8], "ink": self.ink_for(d[1], d[2]), "tag": self.tag(st) if (merged and c["tag"]) else ""})
@@ -327,7 +357,7 @@ class App:
     def _sig(self, rows, msg):
         if msg: return msg
         t = str((self.net.now() or 0) // 60) if (self.cfg["srow_time"] and self.cfg["srow"] != "off") else ""
-        return t + "|".join([r["line"] + r["dest"] + r["time"] + r["dly"] + ("d" if r["dim"] else "") + ("b" if r["blink"] else "") + ("l" if r["live"] else "") for r in rows])
+        return t + "|".join([r["line"] + r["dest"] + r["time"] + r["dly"] + ("d" if r["dim"] else "") + ("b" if r["blink"] else "") + ("l" if r["live"] else "") + ("r" if r.get("red") else "") for r in rows])
 
     def _page(self, pg, count=1):
         act = self.active()

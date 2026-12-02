@@ -94,7 +94,7 @@ def _apply(changes, persist):
     saved = None
     if changed:
         if persist: saved = dp_cfg.save(_app.cfg)
-        if [k for k in changed if k in ("stations", "source", "bvg_url", "host", "port")]: _app.cache = {}       # filters are applied when departures are read, so read them again
+        if [k for k in changed if k in ("stations", "source", "bvg_url", "efa_url", "host", "port")]: _app.cache = {}       # filters are applied when departures are read, so read them again
         if all(k in _LIGHT or k[:2] == "c_" for k in changed):
             _app.scr.set_palette(_app.cfg)
             _app.clock_s = None

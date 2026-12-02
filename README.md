@@ -85,12 +85,13 @@ Anything else can use the app's API directly:
 ## Good to know
 
 * **Data source.** Departures come from T-Skylt's data server, like in the stock app. Which operators exist and how good their data is depends on that server. For VBB and Berlin stations, the settings page can also use the public VBB/BVG API or a server of your own. The BVG API has no direction numbers, so the Direction field and `:1`/`:2` in Lines only work with T-Skylt.
-* **Delays.** Most operators, Berlin included, deliver times that already contain the delay. The `+3` style only shows something where an operator sends the delay separately.
+* **EFA-BW (Baden-Württemberg).** Stations added with this operator are asked at NVBW's EFA-BW (MobiData BW EFA-JSON API) over HTTPS, whatever the data source setting. It sends planned and real-time times separately, so the real-time mark and the `+3` style work there. Data: Datensatz der NVBW GmbH, [NVBW Open Data](https://www.nvbw.de/open-data), [Datenlizenz Deutschland – Namensnennung – 2.0](https://www.govdata.de/dl-de/by-2-0).
+* **Delays.** Most operators, Berlin included, deliver times that already contain the delay. The `+3` style only shows something where an operator sends the delay separately. It goes with clock times (`14:05 +3`, the timetable time); a countdown always counts to the real departure, and its minutes turn red when the departure is delayed. *Mark a delay starting at* sets the smallest delay that is shown.
 * **Long destinations** are shortened with the abbreviations first. If they still do not fit, they can scroll (Destination names, off by default).
 * **Line colors.** They are in `departuresplus/colors.txt`, one row per network, and only the rows of your own stations are loaded. Where a network is missing, the signet is drawn in the board's LED tone. Additions are welcome.
 * **Lines field.** Entries are separated by a space or a comma. `U2 S7` shows only these lines, `-M4 -100` hides two, `-U7:2` hides U7 in direction 2 only. The small i next to the field on the settings page has more examples.
 * **Station titles.** A title shows the station's name exactly as it stands in the settings, so edit the name there to change it.
-* **Real-time mark.** Not every operator marks timetable-only departures. Berlin's *VBB/BVG* source does, *Berlin (Unofficial API)* does not.
+* **Real-time mark.** Not every operator marks timetable-only departures. Berlin's *VBB/BVG* source does, *Berlin (Unofficial API)* does not. Where an operator sends no marks at all, as *DB trains* does, no departure gets the mark.
 * **Tested on** a T-Skylt X (128×32) with MatrixBOX v0.97. The other sizes (XS, XL, 2X) and newer firmware are tested in the simulator only.
 
 ## Try it without a board

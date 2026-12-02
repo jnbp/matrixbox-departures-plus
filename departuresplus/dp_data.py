@@ -135,8 +135,16 @@ class Net:
                         self.idle()
                         continue
                     raise
-                if not n: break
+                if not n:
+                    # Over TLS the board's socket can report 0 bytes while more is on the way. An answer
+                    # shorter than its Content-Length is not complete yet: keep reading until the deadline.
+                    if self.idle and mono_ms() < end and _short(data):
+                        info["ticker_turns"] += 1
+                        self.idle()
+                        continue
+                    break
                 data += buf[:n]
+            if _short(data): info["error"] = "cut off at " + str(len(data))
         except Exception as e:
             info["error"] = "socket: " + str(e)
             if not data: return None
@@ -166,12 +174,36 @@ class Net:
                     except Exception as e: info["error"] = "date: " + str(e)
             if raw[:12].find(b" 200") < 0 and raw[:4] == b"HTTP":
                 info["error"] = raw[:raw.find(b"\n")].decode("utf-8").strip()[:40]
-            body = raw[cut + skip:].decode("utf-8")
+            body = _whole_chars(raw[cut + skip:]).decode("utf-8")
             info["body"] = body[:120]
             return body
         except Exception as e:
             info["error"] = "decode: " + str(e)
             return None
+
+
+def _whole_chars(b):
+    """Drops a character cut in half at the end, so a cut-off answer still decodes ("Tübingen" ending in half a "ü")."""
+    i = len(b) - 1
+    k = i
+    while k >= 0 and i - k < 3 and (b[k] & 0xC0) == 0x80: k -= 1
+    if k >= 0 and b[k] >= 0xC0:
+        need = 2 if b[k] < 0xE0 else (3 if b[k] < 0xF0 else 4)
+        if len(b) - k < need: return b[:k]
+    return b
+
+
+def _short(data):
+    """The answer has a Content-Length and less than that has come in so far."""
+    head = bytes(data[:4096])          # the header is at the start; bytes, since the board's bytearray has no find()
+    cut = head.find(b"\r\n\r\n")
+    if cut < 0: return False
+    h = head[:cut].lower()
+    i = h.find(b"content-length:")
+    if i < 0: return False
+    try: cl = int(h[i + 15:].split(b"\r\n")[0].strip())
+    except Exception: return False
+    return len(data) - cut - 4 < cl
 
 
 def _waiting(e):
@@ -216,8 +248,10 @@ def parse(body, st, cfg):
         return None, ("msg:" + msg[:40]) if msg else "nodata"
     f = _filters(st, cfg)
     out = []
+    marked = False      # the answer tells real-time from timetable times at all
     for d in deps:
         try:
+            if d.get("deviations") == "#" or "delay" in d: marked = True
             ln = d.get("line") or {}
             line = str(ln.get("id", "") or ln.get("designation", ""))
             if line == "0": line = ""
@@ -232,6 +266,10 @@ def parse(body, st, cfg):
                         0 if d.get("deviations") == "#" else 1])     # the server marks timetable-only times with "#"
         except Exception:
             pass
+    if not marked:
+        # Some operators (DB trains) send neither "#" nor a delay: there is no telling live
+        # from timetable times, so no departure gets a real-time mark or a "~".
+        for x in out: x[8] = None
     out.sort(key=lambda x: x[0])
     return out[:60], None
 
@@ -344,6 +382,99 @@ def parse_bvg(body, st, cfg, net):
             out.append([iso_secs(t), r[0], r[1], clean_dest(d.get("direction") or "", cfg["strip_prefix"], f[4], cfg.get("dest_district")),
                         int(dl) // 60 if dl else 0, 1 if d.get("cancelled") else 0, "", 0,
                         0 if dl is None else 1])     # no delay value: timetable only
+        except Exception:
+            pass
+        d = None
+    j = None
+    if tz is not None and tz != net.tz: net.set_tz(tz)
+    out.sort(key=lambda x: x[0])
+    return out[:60], None
+
+
+# ---- EFA-BW (NVBW, Baden-Wuerttemberg), EFA-JSON "rapidJSON" -------------------
+# Data: "Datensatz der NVBW GmbH", Datenlizenz Deutschland - Namensnennung - 2.0, https://www.nvbw.de/open-data
+EFA_OP = "efa_bw"      # the operator name a station gets when it is asked at EFA-BW directly
+# EFA product classes: 0 train, 1 S-Bahn, 2 U-Bahn, 3 Stadtbahn, 4 tram, 5 city bus, 6 regional bus, 7 express bus,
+# 8 cable car / rack railway, 9 ship, 10 on-demand bus, 11 other, 13 regional train, 14 national train,
+# 15 international train, 16 high-speed train, 17 rail replacement bus, 18 shuttle train, 19 community bus
+EFA_MODE = {0: "TRAIN", 1: "TRAIN", 2: "METRO", 3: "TRAM", 4: "TRAM", 5: "BUS", 6: "BUS", 7: "BUS", 8: "TRAM", 9: "SHIP",
+            10: "BUS", 11: "BUS", 13: "TRAIN", 14: "TRAIN", 15: "TRAIN", 16: "TRAIN", 17: "BUS", 18: "TRAIN", 19: "BUS"}
+
+
+def efa_path(pre, sid, st, results):
+    path = (pre + "/XML_DM_REQUEST?outputFormat=rapidJSON&type_dm=any&name_dm=" + str(sid).replace(" ", "%20") +
+            "&mode=direct&useRealtime=1&depType=stopEvents&limit=" + str(results))
+    modes = [x.strip() for x in str(st.get("modes", "")).split(",") if x.strip()]
+    if modes:      # leave out what the station does not show, so the answer stays small
+        ex = [k for k in EFA_MODE if EFA_MODE[k] not in modes]
+        if ex: path += "&excludedMeans=checkbox" + "".join(["&exclMOT_" + str(k) + "=1" for k in ex])
+    return path
+
+
+def _last_sunday(y, m):
+    # day of month of the last Sunday of March / October
+    d = 31
+    while (_days(y, m, d) + 3) % 7 != 6: d -= 1
+    return d
+
+
+def eu_offset(utc):
+    """Central European offset in seconds for a UTC time in seconds: summer time from the last Sunday
+    of March to the last Sunday of October, 01:00 UTC both."""
+    yr = 1970 + utc // 31556952
+    if _days(yr, 1, 1) * 86400 > utc: yr -= 1
+    elif _days(yr + 1, 1, 1) * 86400 <= utc: yr += 1
+    a = _days(yr, 3, _last_sunday(yr, 3)) * 86400 + 3600
+    b = _days(yr, 10, _last_sunday(yr, 10)) * 86400 + 3600
+    return 7200 if a <= utc < b else 3600
+
+
+def _efa_json(body):
+    try: return json.loads(body)
+    except Exception: pass
+    # Cut off by the size limit: keep the complete departures. stopEvents is the last part of the answer.
+    end = len(body)
+    for _ in range(6):
+        end = body.rfind('},{"', 0, end)
+        if end < 0 or body.find('"stopEvents"') < 0 or end < body.find('"stopEvents"'): return None
+        try: return json.loads(body[:end + 1] + "]}")
+        except Exception: pass
+    return None
+
+
+def parse_efa(body, st, cfg, net):
+    """Same result as parse(), from an EFA-BW answer. Times come in UTC and are turned into local time."""
+    j = _efa_json(body)
+    if not isinstance(j, dict): return None, "nodata"
+    deps = j.get("stopEvents")
+    if not isinstance(deps, list):
+        msgs = j.get("systemMessages") or []
+        txt = ""
+        for m in msgs:
+            if isinstance(m, dict) and m.get("type") == "error": txt = str(m.get("text") or m.get("code") or "")
+        return (None, "msg:" + txt[:40]) if txt else ([], None)      # no stopEvents at all: nothing departs
+    f = _filters(st, cfg)
+    out = []
+    tz = None
+    for d in deps:
+        try:
+            plan = d.get("departureTimePlanned")
+            if not plan: continue
+            est = d.get("departureTimeEstimated")
+            p = iso_secs(plan)
+            if tz is None: tz = eu_offset(p)
+            t = d.get("transportation") or {}
+            pr = t.get("product") or {}
+            r = _keep(f, str(t.get("number") or t.get("disassembledName") or t.get("name") or ""), EFA_MODE.get(pr.get("class"), "BUS"), 0, cfg)
+            if r is None: continue
+            rs = d.get("realtimeStatus") or []
+            canc = d.get("isCancelled") or ("TRIP_CANCELLED" in rs) or ("CANCELLED" in rs)
+            e = iso_secs(est) if est else p
+            live = 1 if (est or d.get("isRealtimeControlled")) else 0
+            dl = (e - p) // 60 if est else 0
+            dest = (t.get("destination") or {}).get("name") or ""
+            out.append([e + tz, r[0], r[1], clean_dest(dest, cfg["strip_prefix"], f[4], cfg.get("dest_district")),
+                        dl, 1 if canc else 0, "", 0, live])
         except Exception:
             pass
         d = None
