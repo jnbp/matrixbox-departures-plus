@@ -35,7 +35,7 @@ DEFAULTS = {
     "ink_white": "",         # the same for white text
     "bus_color": 1,
     "time_fmt": "min",       # min | tick | plain | clock
-    "clock_after": 0,        # departures N or more minutes away show the clock time instead of a countdown, 0 = off
+    "clock_after": 60,       # departures N or more minutes away show the clock time instead of a countdown, 0 = off
     "now_text": "",          # empty = "now"
     "cancel_show": 1,        # show cancelled departures (0 leaves them out)
     "cancel_text": "",       # empty = "cancelled", "canc." on narrow boards
