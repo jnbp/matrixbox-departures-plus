@@ -135,8 +135,16 @@ class Net:
                         self.idle()
                         continue
                     raise
-                if not n: break
+                if not n:
+                    # Over TLS the board's socket can report 0 bytes while more is on the way. An answer
+                    # shorter than its Content-Length is not complete yet: keep reading until the deadline.
+                    if self.idle and mono_ms() < end and _short(data):
+                        info["ticker_turns"] += 1
+                        self.idle()
+                        continue
+                    break
                 data += buf[:n]
+            if _short(data): info["error"] = "cut off at " + str(len(data))
         except Exception as e:
             info["error"] = "socket: " + str(e)
             if not data: return None
@@ -166,12 +174,36 @@ class Net:
                     except Exception as e: info["error"] = "date: " + str(e)
             if raw[:12].find(b" 200") < 0 and raw[:4] == b"HTTP":
                 info["error"] = raw[:raw.find(b"\n")].decode("utf-8").strip()[:40]
-            body = raw[cut + skip:].decode("utf-8")
+            body = _whole_chars(raw[cut + skip:]).decode("utf-8")
             info["body"] = body[:120]
             return body
         except Exception as e:
             info["error"] = "decode: " + str(e)
             return None
+
+
+def _whole_chars(b):
+    """Drops a character cut in half at the end, so a cut-off answer still decodes ("Tübingen" ending in half a "ü")."""
+    i = len(b) - 1
+    k = i
+    while k >= 0 and i - k < 3 and (b[k] & 0xC0) == 0x80: k -= 1
+    if k >= 0 and b[k] >= 0xC0:
+        need = 2 if b[k] < 0xE0 else (3 if b[k] < 0xF0 else 4)
+        if len(b) - k < need: return b[:k]
+    return b
+
+
+def _short(data):
+    """The answer has a Content-Length and less than that has come in so far."""
+    head = bytes(data[:4096])          # the header is at the start; bytes, since the board's bytearray has no find()
+    cut = head.find(b"\r\n\r\n")
+    if cut < 0: return False
+    h = head[:cut].lower()
+    i = h.find(b"content-length:")
+    if i < 0: return False
+    try: cl = int(h[i + 15:].split(b"\r\n")[0].strip())
+    except Exception: return False
+    return len(data) - cut - 4 < cl
 
 
 def _waiting(e):
